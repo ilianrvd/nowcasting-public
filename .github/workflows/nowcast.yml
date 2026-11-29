@@ -72,6 +72,11 @@ jobs:
         run: |
           python run_nowcast.py
 
+      # manifest.json за портала (docs/formats/manifest.md). Не проваля пуска.
+      - name: Portal manifest
+        continue-on-error: true
+        run: python tools/manifest_json.py docs
+
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
         with:
