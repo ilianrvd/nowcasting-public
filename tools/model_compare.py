@@ -34,7 +34,8 @@ import requests
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, ROOT)
-from config.settings import ROMANIA, ICON_DWD          # noqa: E402
+from config.settings import ROMANIA                    # noqa: E402
+from src.ingest import icon_native as icn              # noqa: E402
 
 logger = logging.getLogger("model_compare")
 UTC = dt.timezone.utc
@@ -328,44 +329,45 @@ def aladin_hourly(run: dt.datetime, lat, lon, url_fmt=None) -> dict | None:
 
 
 # ----------------------------------------------------------------------------- ICON
-def _icon_name(run, step):
-    return (f"icon-eu_europe_regular-lat-lon_single-level_"
-            f"{run:%Y%m%d%H}_{step:03d}_TOT_PREC.grib2.bz2")
+_icon_remap = {}
 
 
-def _read_regular(path):
-    import xarray as xr
-    ds = xr.open_dataset(path, engine="cfgrib", backend_kwargs={"indexpath": ""})
-    da = ds[list(ds.data_vars)[0]]
-    la = da["latitude"].values.astype(np.float64)
-    lo = da["longitude"].values.astype(np.float64)
-    v = np.nan_to_num(da.values.astype(np.float32))
-    ds.close()
-    lo = np.where(lo > 180, lo - 360, lo)
-    return la, lo, v
+def _icon_remap_for(lat, lon):
+    """Тегла нативна мрежа на ICON-EU → мрежата за проверка (src/ingest/icon_native.py)."""
+    key = (lat[0], lat[-1], lat.size, lon[0], lon[-1], lon.size)
+    if key not in _icon_remap:
+        lat2, lon2 = np.meshgrid(lat, lon, indexing="ij")
+        r = icn.Remap.for_points(np.column_stack([lat2.ravel(), lon2.ravel()]),
+                                 os.path.join(CFG["cache_dir"], "icon"))
+        r.shape = lat2.shape
+        _icon_remap[key] = r
+    return _icon_remap[key]
 
 
 def icon_hourly(run: dt.datetime, step: int, lat, lon, base_url=None) -> np.ndarray | None:
-    """Часов валеж ICON-EU за (step-1, step] върху мрежата за проверка."""
+    """Часов валеж ICON-EU за (step-1, step] върху мрежата за проверка.
+    От 03.12.2026: новият поток на DWD на нативна мрежа (src/ingest/icon_native.py); base_url не се ползва."""
     d = os.path.join(CFG["cache_dir"], "icon", f"{run:%Y%m%d%H}")
     os.makedirs(d, exist_ok=True)
-    base = (base_url or ICON_DWD["base_url"]).rstrip("/") + f"/{run:%H}/tot_prec/"
+    remap = _icon_remap_for(lat, lon)
+
+    def get(u):
+        p = os.path.join(d, "tmp.grib2")
+        _download(u, p, timeout=90)
+        with open(p, "rb") as f:
+            raw = f.read()
+        os.remove(p)
+        return raw
 
     def acc(s):
         if s <= 0:
             return 0.0
-        name = _icon_name(run, s)
-        p = os.path.join(d, name[:-4])
-        if not os.path.exists(p):
-            tmp = p + ".bz2"
-            _download(base + name, tmp, timeout=90)
-            with bz2.open(tmp, "rb") as fi, open(p, "wb") as fo:
-                shutil.copyfileobj(fi, fo)
-            os.remove(tmp)
-        la, lo, v = _read_regular(p)
-        iy = np.where((la >= lat[0] - 1) & (la <= lat[-1] + 1))[0]
-        ix = np.where((lo >= lon[0] - 1) & (lo <= lon[-1] + 1))[0]
-        return to_grid_regular(v[np.ix_(iy, ix)], la[iy], lo[ix], lat, lon)
+        p = os.path.join(d, f"TOT_PREC_{s:03d}.npy")
+        if os.path.exists(p):
+            return np.load(p)
+        v = np.nan_to_num(icn.fetch_field("TOT_PREC", run, s, [remap], get)[0]).astype(np.float32)
+        np.save(p, v)
+        return v
 
     try:
         return np.clip(acc(step) - acc(step - 1), 0.0, None).astype(np.float32)

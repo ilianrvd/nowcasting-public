@@ -256,10 +256,11 @@ ICON = {
 }
 
 # ============================================================
-# ICON-EU директно от DWD Open Data (GRIB2)
+# ICON-EU директно от DWD Open Data (GRIB2). От 03.12.2026 новият поток на нативна мрежа,
+# превърнат към регулярна мрежа в src/ingest/icon_native.py (там е и адресът).
 # ============================================================
 ICON_DWD = {
-    "base_url": "https://opendata.dwd.de/weather/nwp/icon-eu/grib",
+    "base_url": "https://opendata.dwd.de/weather/nwp/v1/m/icon-eu/p/",
     "keep_runs_hours": 12,          # кеш на изрязаните полета по run (data/icon/dwd, пази се в actions/cache)
     # LPI → dBZ за ядрата (плавно между опорните точки)
     "lpi_anchors": [20.0, 30.0, 40.0, 45.0],
