@@ -65,6 +65,15 @@ jobs:
           key: h40b-${{ github.run_id }}
           restore-keys: h40b-
 
+      # ICON-EU от DWD: изрязаните полета по run (src/ingest/icon_dwd.py). Без кеша всяко пускане
+      # теглеше наново ~80 европейски GRIB файла; с него всеки файл се тегли веднъж на run.
+      - name: ICON cache
+        uses: actions/cache@v4
+        with:
+          path: data/icon/dwd
+          key: icon-dwd-${{ github.run_id }}
+          restore-keys: icon-dwd-
+
       # Нормално 1–3.5 мин (при бавен ICON до ~6, а при резерва Open-Meteo до ~9). При бавен източник по-добре да спрем,
       # отколкото да заемем целия job (20 мин) и да блокираме следващите пускове.
       - name: Run nowcasting
