@@ -121,14 +121,78 @@ def _read_grib(path: str):
     return lat, lon, data
 
 
-def _load(run, step, field, url, cache_dir):
-    fname = _fname(run, step, field)
-    path = os.path.join(cache_dir, fname[:-4])        # без .bz2
-    if not os.path.exists(path):
-        raw = _download(url + fname)
-        with open(path, "wb") as f:
-            f.write(bz2.decompress(raw))
-    return _read_grib(path)
+class _Crop:
+    """Изрязване до DOMAIN + MARGIN_DEG. Осите на изрязаната мрежа се пазят в grid.npz
+    в папката на run-а, за да може пускане с всичко в кеша да не отваря нито един GRIB."""
+
+    def __init__(self, cache_dir: str):
+        self.grid_path = os.path.join(cache_dir, "grid.npz")
+        self.iy = self.ix = None
+        self.flip = False
+        self.lat = self.lon = None
+        if os.path.exists(self.grid_path):
+            try:
+                with np.load(self.grid_path) as g:
+                    self.lat, self.lon = g["lat"], g["lon"]
+            except Exception as e:
+                logger.warning(f"  ICON кеш: grid.npz не се чете ({e}) — тегля наново")
+                self.lat = self.lon = None
+
+    @property
+    def has_grid(self) -> bool:
+        return self.lat is not None
+
+    def __call__(self, lat, lon, data):
+        if self.iy is None:
+            self.iy = np.where((lat >= DOMAIN["lat_min"] - MARGIN_DEG) &
+                               (lat <= DOMAIN["lat_max"] + MARGIN_DEG))[0]
+            self.ix = np.where((lon >= DOMAIN["lon_min"] - MARGIN_DEG) &
+                               (lon <= DOMAIN["lon_max"] + MARGIN_DEG))[0]
+            lat_c, lon_c = lat[self.iy], lon[self.ix]
+            self.flip = lat_c[0] > lat_c[-1]
+            if self.flip:
+                lat_c = lat_c[::-1]
+            if not self.has_grid:
+                self.lat, self.lon = lat_c, lon_c
+                _save_atomic(self.grid_path, lambda f: np.savez(f, lat=lat_c, lon=lon_c))
+        out = data[np.ix_(self.iy, self.ix)]
+        return out[::-1, :] if self.flip else out
+
+
+def _save_atomic(path: str, write):
+    """Записва през временен файл, за да не остане половин файл при прекъсване."""
+    tmp = path + ".tmp"
+    with open(tmp, "wb") as f:
+        write(f)
+    os.replace(tmp, path)
+
+
+def _cropped(url: str, cache_dir: str, crop: "_Crop") -> np.ndarray:
+    """Изрязаното поле от GRIB файла на url. Кеш по run: <cache_dir>/<име>.npy
+    (~100 KB вместо целия европейски файл). Workflow-ът пази data/icon/dwd в actions/cache,
+    затова всеки файл се тегли веднъж на run, а не на всяко пускане (на 10 мин)."""
+    fname = url.rsplit("/", 1)[-1]
+    npy = os.path.join(cache_dir, fname.replace(".grib2.bz2", ".npy"))
+    if crop.has_grid and os.path.exists(npy):
+        try:
+            return np.load(npy)
+        except Exception as e:
+            logger.warning(f"  ICON кеш: {os.path.basename(npy)} не се чете ({e}) — тегля наново")
+    raw = _download(url)
+    grib = os.path.join(cache_dir, fname[:-4])        # без .bz2
+    with open(grib, "wb") as f:
+        f.write(bz2.decompress(raw))
+    try:
+        lat, lon, data = _read_grib(grib)
+    finally:
+        os.remove(grib)
+    out = np.ascontiguousarray(crop(lat, lon, data), dtype=np.float32)
+    _save_atomic(npy, lambda f: np.save(f, out))
+    return out
+
+
+def _load(run, step, field, url, cache_dir, crop):
+    return _cropped(url + _fname(run, step, field), cache_dir, crop)
 
 
 def _cleanup(keep_hours: float):
@@ -153,25 +217,13 @@ def _fetch_wind700(run: dt.datetime, t_valid: dt.datetime, cache_dir: str, crop)
     for comp in ("u", "v"):
         fname = (f"icon-eu_europe_regular-lat-lon_pressure-level_"
                  f"{run:%Y%m%d%H}_{step:03d}_700_{comp.upper()}.grib2.bz2")
-        path = os.path.join(cache_dir, fname[:-4])
-        if not os.path.exists(path):
-            url = f"{ICON_DWD['base_url']}/{run.hour:02d}/{comp}/{fname}"
-            raw = _download(url)
-            with open(path, "wb") as f:
-                f.write(bz2.decompress(raw))
-        lat, lon, data = _read_grib(path)
-        out[comp] = np.nan_to_num(crop(lat, lon, data))
+        url = f"{ICON_DWD['base_url']}/{run.hour:02d}/{comp}/{fname}"
+        out[comp] = np.nan_to_num(_cropped(url, cache_dir, crop))
     return {"u": out["u"], "v": out["v"], "time": run + dt.timedelta(hours=step)}
 
 
 def _get_grib(url_dir: str, fname: str, cache_dir: str, crop):
-    path = os.path.join(cache_dir, fname[:-4])
-    if not os.path.exists(path):
-        raw = _download(url_dir + fname)
-        with open(path, "wb") as f:
-            f.write(bz2.decompress(raw))
-    lat, lon, data = _read_grib(path)
-    return np.nan_to_num(crop(lat, lon, data))
+    return np.nan_to_num(_cropped(url_dir + fname, cache_dir, crop))
 
 
 def _fetch_site_winds(run: dt.datetime, s0: int, s1: int, cache_dir: str, crop):
@@ -216,31 +268,17 @@ def fetch_icon_dwd(now: dt.datetime = None, t_wind: dt.datetime = None) -> dict 
     cache_dir = os.path.join(ICON_DIR, "dwd", f"{run:%Y%m%d%H}")
     os.makedirs(cache_dir, exist_ok=True)
 
-    lat_c = lon_c = None
-    iy = ix = None
-    flip = False
-
-    def crop(lat, lon, data):
-        nonlocal lat_c, lon_c, iy, ix, flip
-        if iy is None:
-            iy = np.where((lat >= DOMAIN["lat_min"] - MARGIN_DEG) &
-                          (lat <= DOMAIN["lat_max"] + MARGIN_DEG))[0]
-            ix = np.where((lon >= DOMAIN["lon_min"] - MARGIN_DEG) &
-                          (lon <= DOMAIN["lon_max"] + MARGIN_DEG))[0]
-            lat_c, lon_c = lat[iy], lon[ix]
-            flip = lat_c[0] > lat_c[-1]
-            if flip:
-                lat_c = lat_c[::-1]
-        out = data[np.ix_(iy, ix)]
-        return out[::-1, :] if flip else out
+    crop = _Crop(cache_dir)
+    n_cached = sum(1 for f in os.listdir(cache_dir) if f.endswith(".npy"))
+    logger.info(f"  ICON кеш: {n_cached} изрязани полета от предишни пускания")
 
     # Акумулиран валеж (общ и конвективен) → часови суми
     acc, acc_tot = {}, {}
     for s in range(max(0, s0 - 1), s1 + 1):
-        r = crop(*_load(run, s, "rain_con", urls["rain_con"], cache_dir))
-        sn = crop(*_load(run, s, "snow_con", urls["snow_con"], cache_dir))
+        r = _load(run, s, "rain_con", urls["rain_con"], cache_dir, crop)
+        sn = _load(run, s, "snow_con", urls["snow_con"], cache_dir, crop)
         acc[s] = np.nan_to_num(r) + np.nan_to_num(sn)
-        acc_tot[s] = np.nan_to_num(crop(*_load(run, s, "tot_prec", urls["tot_prec"], cache_dir)))
+        acc_tot[s] = np.nan_to_num(_load(run, s, "tot_prec", urls["tot_prec"], cache_dir, crop))
 
     showers, total, lpi, times = [], [], [], []
     for s in range(s0, s1 + 1):
@@ -248,8 +286,8 @@ def fetch_icon_dwd(now: dt.datetime = None, t_wind: dt.datetime = None) -> dict 
         showers.append(np.clip(acc[s] - prev, 0.0, None))
         prev_t = acc_tot.get(s - 1, np.zeros_like(acc_tot[s]))
         total.append(np.clip(acc_tot[s] - prev_t, 0.0, None))
-        lpi.append(np.nan_to_num(crop(*_load(run, s, "lpi_con_max",
-                                             urls["lpi_con_max"], cache_dir))))
+        lpi.append(np.nan_to_num(_load(run, s, "lpi_con_max",
+                                       urls["lpi_con_max"], cache_dir, crop)))
         times.append(run + dt.timedelta(hours=s))
 
     showers = np.stack(showers).astype(np.float32)
@@ -274,7 +312,7 @@ def fetch_icon_dwd(now: dt.datetime = None, t_wind: dt.datetime = None) -> dict 
     wind700 = None
     try:
         wind700 = _fetch_wind700(run, t_wind or now, cache_dir, crop)
-        wind700["lat"], wind700["lon"] = lat_c, lon_c
+        wind700["lat"], wind700["lon"] = crop.lat, crop.lon
         spd = np.hypot(wind700["u"], wind700["v"]) * 1.944
         logger.info(f"  Вятър 700 hPa ({wind700['time']:%H} UTC): "
                     f"средно {spd.mean():.0f} KT, max {spd.max():.0f} KT")
@@ -301,8 +339,8 @@ def fetch_icon_dwd(now: dt.datetime = None, t_wind: dt.datetime = None) -> dict 
         "total_mm": total,
         "showers_mm": showers,
         "lpi": lpi,
-        "lat": lat_c,
-        "lon": lon_c,
+        "lat": crop.lat,
+        "lon": crop.lon,
         "valid_times": times,
         "run": run,
         "wind700": wind700,

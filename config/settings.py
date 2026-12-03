@@ -260,7 +260,7 @@ ICON = {
 # ============================================================
 ICON_DWD = {
     "base_url": "https://opendata.dwd.de/weather/nwp/icon-eu/grib",
-    "keep_runs_hours": 24,          # локален кеш на GRIB файловете
+    "keep_runs_hours": 12,          # кеш на изрязаните полета по run (data/icon/dwd, пази се в actions/cache)
     # LPI → dBZ за ядрата (плавно между опорните точки)
     "lpi_anchors": [20.0, 30.0, 40.0, 45.0],
     "dbz_anchors": [35.0, 50.0, 55.0, 65.0],
