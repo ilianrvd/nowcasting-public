@@ -1,0 +1,32 @@
+name: Probe ICON-EU v1 (manual)
+
+# Ръчна проба (tools/probe_icon_v1.py): новият поток на DWD (нативна мрежа) и ICON-EU в Open-Meteo
+# след 30.11.2026. Само чете; отчетът е в обобщението на пускането и в артефакта probe_icon_v1.json.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Пакети
+        run: pip install numpy requests xarray cfgrib eccodes eccodeslib
+
+      - name: Проба
+        run: python tools/probe_icon_v1.py
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: probe_icon_v1
+          path: probe_icon_v1.json
