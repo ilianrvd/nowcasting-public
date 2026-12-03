@@ -20,10 +20,18 @@ jobs:
           python-version: "3.11"
 
       - name: Пакети
-        run: pip install numpy requests xarray cfgrib eccodes eccodeslib
+        run: pip install numpy scipy requests xarray cfgrib eccodes eccodeslib
 
       - name: Проба
         run: python tools/probe_icon_v1.py
+
+      # Целият път на nowcasting-public за ICON (src/ingest/icon_dwd.py → icon_native.py), два пъти:
+      # второто пускане трябва да вземе всичко от кеша, без сваляне.
+      - name: ICON за бленда (два пъти)
+        continue-on-error: true
+        run: |
+          python -m src.ingest.icon_dwd
+          python -m src.ingest.icon_dwd
 
       - uses: actions/upload-artifact@v4
         if: always()
