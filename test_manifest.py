@@ -18,16 +18,16 @@ def _put(root, path, data):
 def test_products_present_only(tmp_path):
     _put(tmp_path, "embed/data/frames.json", {"generated_utc": "2026-11-29T19:28:00Z",
                                               "observation_utc": "2026-11-29T19:20:00Z"})
-    _put(tmp_path, "obs/metar_latest.json", {"generated_at": "2026-11-29T19:27:00Z",
+    _put(tmp_path, "obs/synop_latest.json", {"generated_at": "2026-11-29T19:27:00Z",
                                              "fetched_at": "2026-11-29T18:10:00Z"})
     _put(tmp_path, "static/points.json", [{"id": "LBSF"}])
     m = build_manifest(tmp_path, NOW)
     by = {p["id"]: p for p in m["products"]}
-    assert set(by) == {"frames", "metar", "points"}
+    assert set(by) == {"frames", "synop", "points"}
     assert m["generated_at"] == "2026-11-29T19:30:05Z" and m["cadence_min"] == 20
     assert by["frames"]["data_time"] == "2026-11-29T19:20:00Z"
-    assert by["metar"]["generated_at"] == "2026-11-29T19:27:00Z"
-    assert by["metar"]["data_time"] == "2026-11-29T18:10:00Z"      # cache: real age from fetched_at
+    assert by["synop"]["generated_at"] == "2026-11-29T19:27:00Z"
+    assert by["synop"]["data_time"] == "2026-11-29T18:10:00Z"      # cache: real age from fetched_at
     assert by["points"]["static"] is True and "cadence_min" not in by["points"]
 
 

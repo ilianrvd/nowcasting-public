@@ -332,17 +332,13 @@ def main():
     metar_records = None
     try:                                    # METAR за летищата (точките на страницата)
         from config.settings import METAR_SITES, AIRPORTS_EXPORT
-        from src.ingest.metar import fetch_awc, latest_per_airport
-        metar_records = fetch_awc(list(AIRPORTS_EXPORT["airports"]))
+        from src.ingest.metar import fetch_portal, latest_per_airport
+        # METAR на живо от airport-nowcast (собственик от 06.12.2026), не от AWC
+        metar_records = fetch_portal(list(AIRPORTS_EXPORT["airports"]))
         if METAR_SITES.get("enabled", True):
             metars = latest_per_airport(metar_records)
     except Exception as e:
         log.warning(f"  METAR: {e} — летищата само по радар/сателит")
-    try:                                    # obs/metar_latest.json за fogNowcast; грешка тук не спира пуска
-        from src.output.obs_export import export_metar
-        export_metar(metar_records)
-    except Exception as e:
-        log.warning(f"  METAR (obs/metar_latest.json): {e}")
     try:                                    # obs/synop_latest.json (Ogimet, ≈1 заявка на час); грешка не спира пуска
         from src.output.obs_export import export_synop
         export_synop()
