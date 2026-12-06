@@ -1,6 +1,9 @@
 """
 Наблюдения за други проекти: docs/obs/metar_latest.json
 =======================================================
+От 06.12.2026 export_metar не се вика: METAR на живо публикува airport-nowcast (решение на Илиан).
+Остава само export_synop (obs/synop_latest.json).
+
 Формат: docs/formats/obs_metar.md (съгласуван с fogNowcast, docs/obs_metar_synop.md).
 
 METAR/SPECI за петте летища за последните WINDOW_H часа, най-старото първо.

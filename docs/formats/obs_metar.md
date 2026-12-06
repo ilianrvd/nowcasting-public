@@ -1,5 +1,7 @@
 # METAR: `obs/metar_latest.json`
 
+> **Спрян от 06.12.2026.** METAR на живо е на airport-nowcast (решение на Илиан, `docs/ownership.md` в ilianrvd.github.io): https://ilianrvd.github.io/airport-nowcast/obs/metar_latest.json, същият формат (`docs/formats/obs_metar.md` в airport-nowcast). nowcasting-public вече не публикува този файл, а статусът на летищата на страницата чете файла на airport-nowcast. Описанието по-долу е историческо.
+
 Публикува се в Pages: https://ilianrvd.github.io/nowcasting-public/obs/metar_latest.json
 
 Источник: Aviation Weather Center (AWC, `aviationweather.gov/api/data/metar`). Летища: LBSF, LBBG, LBWN, LBPD, LBGO. METAR и SPECI за последните 3 часа, най-старото първо. Файлът се обновява с всеки пуск (на ~20 мин); Pages връща `Cache-Control: max-age=600`.

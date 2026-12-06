@@ -22,7 +22,6 @@ Z = "%Y-%m-%dT%H:%M:%SZ"
 PRODUCTS = [
     ("frames", "embed/data/frames.json", "generated_utc", "observation_utc", None, CADENCE_MIN),
     ("airports", "embed/data/airports.json", "created", "radar_time", None, CADENCE_MIN),
-    ("metar", "obs/metar_latest.json", "generated_at", "fetched_at", "obs_metar.md", CADENCE_MIN),
     ("synop", "obs/synop_latest.json", "generated_at", "fetched_at", "obs_synop.md", 50),
     ("points", "static/points.json", None, None, "points.md", None),
 ]

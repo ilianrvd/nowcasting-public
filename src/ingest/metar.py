@@ -10,9 +10,9 @@ latest_per_airport(records) → {icao: {"raw", "time", "wx", "precip", "shower",
 (последният METAR/SPECI за летището; липсващо летище → няма ключ) — за статуса на страницата
 fetch_metars(icaos) = двете заедно (запазено за съвместимост)
 
-Публикуваното obs/metar_latest.json (формат: docs/formats/obs_metar.md) се строи от
-build_report(record): полетата се четат от самото съобщение (raw), не от AWC JSON —
-AWC дава видимост в мили, а t/td и облаците там са закръглени/преработени.
+От 06.12.2026 METAR на живо е на airport-nowcast (решение на Илиан): статусът на страницата чете
+неговия obs/metar_latest.json (fetch_portal), а nowcasting-public вече не публикува свой файл и не
+тегли от AWC. fetch_awc и build_report остават само за ръчни проверки.
 """
 
 import re
@@ -74,6 +74,31 @@ def fetch_awc(icaos, hours=3, timeout=20) -> list:
         if ic not in icaos or not raw or not isinstance(t, (int, float)):
             continue
         t = dt.datetime.fromtimestamp(t, tz=dt.timezone.utc)
+        if (ic, t, raw) in seen:
+            continue
+        seen.add((ic, t, raw))
+        out.append({"icao": ic, "raw": raw, "time": t})
+    out.sort(key=lambda x: (x["time"], x["icao"]))
+    return out
+
+
+# airport-nowcast is the owner of live METAR (decision 06.12.2026, docs/ownership.md in ilianrvd.github.io)
+PORTAL_URL = "https://ilianrvd.github.io/airport-nowcast/obs/metar_latest.json"
+
+
+def fetch_portal(icaos, url=PORTAL_URL, timeout=20) -> list:
+    """airport-nowcast obs/metar_latest.json -> [{"icao", "raw", "time"(UTC)}], oldest first, same shape as
+    fetch_awc. Only raw and time are used; ?t= bypasses the Pages cache (10 min)."""
+    import time as _time
+    r = requests.get(url, params={"t": int(_time.time())}, timeout=timeout,
+                     headers={"User-Agent": USER_AGENT, "Cache-Control": "no-cache"})
+    r.raise_for_status()
+    seen, out = set(), []
+    for rec in r.json().get("reports", []):
+        ic, raw, ts = rec.get("id"), rec.get("raw"), rec.get("time")
+        if ic not in icaos or not raw or not ts:
+            continue
+        t = dt.datetime.strptime(ts, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=dt.timezone.utc)
         if (ic, t, raw) in seen:
             continue
         seen.add((ic, t, raw))
