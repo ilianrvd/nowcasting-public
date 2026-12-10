@@ -18,7 +18,7 @@
 
 Изход: Markdown в $GITHUB_STEP_SUMMARY (или stdout), probe_fci_points.json, probe_fci_points.csv.
 
-Употреба: EUMETSAT_CONSUMER_KEY=… EUMETSAT_CONSUMER_SECRET=… \
+Употреба: EUMDAC_USER=… EUMDAC_PW=… \
           python tools/probe_fci_points.py [--night 2026-12-05] [--step-min 60]
 """
 
@@ -123,16 +123,27 @@ def main():
     a = ap.parse_args()
 
     import eumdac
+    # API v2 (eumdac >= 4): OAuth2 through EUMETSAT CAS with the account's user name and
+    # password. The v1 consumer key still searches, but downloads return 403 (10.12.2026).
+    user, pw = os.environ.get("EUMDAC_USER"), os.environ.get("EUMDAC_PW")
     key, secret = os.environ.get("EUMETSAT_CONSUMER_KEY"), os.environ.get("EUMETSAT_CONSUMER_SECRET")
-    if not key or not secret:
-        out("**Няма ключ:** липсват EUMETSAT_CONSUMER_KEY / EUMETSAT_CONSUMER_SECRET.")
+    if user and pw:
+        from eumdac.auth import Creds
+        from eumdac.token import OAuth2Token
+        token = OAuth2Token().set_credentials(Creds(user=user, pw=pw))
+        auth_mode = "v2 (OAuth2, EUMDAC_USER)"
+    elif key and secret:
+        token = eumdac.AccessToken((key, secret))
+        auth_mode = "v1 (consumer key)"
+    else:
+        out("**Няма достъп:** липсват EUMDAC_USER / EUMDAC_PW (или EUMETSAT_CONSUMER_KEY / EUMETSAT_CONSUMER_SECRET).")
         return 1
-    token = eumdac.AccessToken((key, secret))
     ds = eumdac.DataStore(token)
 
     out("# Проба: точкови редове от MTG FCI")
     out()
     out("## 1. Достъп и история")
+    out(f"- Удостоверяване: {auth_mode}")
     coll, title = find_collection(ds)
     out(f"- Колекция: `{coll}` — {title}")
     result["collection"] = {"id": str(coll), "title": title}
