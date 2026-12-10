@@ -1,0 +1,60 @@
+name: Probe FCI points (manual)
+
+# Ръчна проба (tools/probe_fci_points.py): точкови редове от MTG FCI L1c за мъглата през
+# EUMETSAT Data Store (eumdac). Само чете; отчетът е в обобщението на пускането и в артефакта.
+# Нужни тайни: EUMETSAT_CONSUMER_KEY, EUMETSAT_CONSUMER_SECRET (ключ от api.eumetsat.int).
+on:
+  workflow_dispatch:
+    inputs:
+      night:
+        description: "Вечерта (UTC дата, YYYY-MM-DD); празно = вчера"
+        required: false
+        default: ""
+      step_min:
+        description: "Стъпка между кадрите в минути"
+        required: false
+        default: "60"
+      tailor:
+        description: "Проба и на Data Tailor (yes/no)"
+        required: false
+        default: "yes"
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Пакети
+        run: pip install "eumdac>=3,<4" "satpy>=0.50,<1" netCDF4 h5netcdf pyorbital numpy
+
+      - name: Проба
+        env:
+          EUMETSAT_CONSUMER_KEY: ${{ secrets.EUMETSAT_CONSUMER_KEY }}
+          EUMETSAT_CONSUMER_SECRET: ${{ secrets.EUMETSAT_CONSUMER_SECRET }}
+          NIGHT: ${{ inputs.night }}
+          STEP_MIN: ${{ inputs.step_min }}
+          TAILOR: ${{ inputs.tailor }}
+        run: |
+          if [ -n "$NIGHT" ]; then
+            python tools/probe_fci_points.py --step-min "$STEP_MIN" --tailor "$TAILOR" --night "$NIGHT"
+          else
+            python tools/probe_fci_points.py --step-min "$STEP_MIN" --tailor "$TAILOR"
+          fi
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: probe_fci_points
+          path: |
+            probe_fci_points.json
+            probe_fci_points.csv
+          if-no-files-found: ignore
