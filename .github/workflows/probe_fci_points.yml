@@ -2,7 +2,8 @@ name: Probe FCI points (manual)
 
 # Ръчна проба (tools/probe_fci_points.py): точкови редове от MTG FCI L1c за мъглата през
 # EUMETSAT Data Store (eumdac). Само чете; отчетът е в обобщението на пускането и в артефакта.
-# Нужни тайни: EUMETSAT_CONSUMER_KEY, EUMETSAT_CONSUMER_SECRET (ключ от api.eumetsat.int).
+# Нужни тайни: EUMDAC_USER, EUMDAC_PW (акаунтът в user.eumetsat.int, API v2, eumdac 4).
+# Резерва: EUMETSAT_CONSUMER_KEY, EUMETSAT_CONSUMER_SECRET (API v1: търсенето работи, свалянето дава 403).
 on:
   workflow_dispatch:
     inputs:
@@ -34,10 +35,12 @@ jobs:
           python-version: "3.11"
 
       - name: Пакети
-        run: pip install "eumdac>=3,<4" "satpy>=0.50,<1" netCDF4 h5netcdf pyorbital numpy
+        run: pip install "eumdac>=4,<5" "satpy>=0.50,<1" netCDF4 h5netcdf pyorbital numpy
 
       - name: Проба
         env:
+          EUMDAC_USER: ${{ secrets.EUMDAC_USER }}
+          EUMDAC_PW: ${{ secrets.EUMDAC_PW }}
           EUMETSAT_CONSUMER_KEY: ${{ secrets.EUMETSAT_CONSUMER_KEY }}
           EUMETSAT_CONSUMER_SECRET: ${{ secrets.EUMETSAT_CONSUMER_SECRET }}
           NIGHT: ${{ inputs.night }}
