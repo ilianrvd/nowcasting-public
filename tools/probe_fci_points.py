@@ -187,7 +187,12 @@ def main():
     total = 0
     for e in ents:
         d = tempfile.mkdtemp(dir=tmp)
-        paths, nb, sec = download(p0, [e], d)
+        try:
+            paths, nb, sec = download(p0, [e], d)
+        except Exception as ex:   # e.g. 404 for a listed chunk (API v2, 10.12.2026)
+            out(f"  - лента {chunk_no(e)}: не се сваля ({ex})")
+            shutil.rmtree(d, ignore_errors=True)
+            continue
         total += nb
         sizes[chunk_no(e)] = round(nb / 1e6, 1)
         try:
