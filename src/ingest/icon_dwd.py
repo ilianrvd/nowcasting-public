@@ -43,9 +43,12 @@ _session = requests.Session()
 FILE_TIMEOUT_S = 75        # максимум за един файл
 PHASE_BUDGET_S = 330       # максимум за цялата ICON фаза (нормално ~2–3 мин, при бавен DWD ~5)
 _deadline = [None]
+_offline = [False]         # DWD не отговаря → само от кеша, без опити за теглене
 
 
 def _download(url: str) -> bytes:
+    if _offline[0]:
+        raise ConnectionError("DWD недостъпен — работя само от кеша")
     t0 = time.monotonic()
     limit = FILE_TIMEOUT_S
     if _deadline[0] is not None:
@@ -77,8 +80,8 @@ def _find_run(now: dt.datetime):
     try:
         runs = icn.list_runs("TOT_PREC")
     except Exception as e:
-        logger.warning(f"  листинг на рънове: {e}")
-        return None
+        logger.warning(f"  листинг на рънове: {str(e)[:160]}")
+        return _cached_run(now)
     for k in range(5):
         run = base - dt.timedelta(hours=3 * k)
         s0, s1 = _step_range(run, now)
@@ -98,6 +101,45 @@ def _find_run(now: dt.datetime):
         if complete:
             return run, s0, s1
         logger.info(f"  Run {run:%Y-%m-%d %H} UTC не е пълен — пробвам предишния")
+    return None
+
+
+def _cached_run(now: dt.datetime, min_ahead_h: float = 3.0):
+    """DWD не отговаря (17.12.2026 10:06 UTC: connect timeout) → най-новият run в кеша
+    (data/icon/dwd, actions/cache), чиито изрязани полета покриват поне до now + min_ahead_h.
+    Стъпките след последната кеширана се режат — interpolate_icon ползва последния час.
+    Без това пускът оставаше без ICON (Open-Meteo връща 429): без вятър 700 hPa, движение 0
+    при слабо ехо и само 7 кадъра (до +60)."""
+    root = os.path.join(ICON_DIR, "dwd")
+    if not os.path.isdir(root):
+        return None
+    runs = []
+    for name in os.listdir(root):
+        if len(name) == 10 and name.isdigit():
+            try:
+                runs.append(dt.datetime.strptime(name, "%Y%m%d%H").replace(tzinfo=dt.timezone.utc))
+            except ValueError:
+                pass
+    for run in sorted(runs, reverse=True):
+        if (now - run).total_seconds() > 12 * 3600:
+            continue
+        s0, s1 = _step_range(run, now)
+        d = os.path.join(root, f"{run:%Y%m%d%H}")
+        have = lambda s: all(os.path.exists(os.path.join(d, f"{f}_sfc_{s:03d}.npy")) for f in FIELDS)
+        last = None
+        for s in range(max(0, s0 - 1), s1 + 1):
+            if not have(s):
+                break
+            last = s
+        if last is None or last < s0:
+            continue
+        if run + dt.timedelta(hours=last) < now + dt.timedelta(hours=min_ahead_h):
+            continue
+        _offline[0] = True
+        logger.warning(f"  DWD недостъпен — ICON от кеша: run {run:%Y-%m-%d %H} UTC, "
+                       f"стъпки +{s0}..+{last} ч (до {run + dt.timedelta(hours=last):%H} UTC)")
+        return run, s0, last
+    logger.warning("  DWD недостъпен и в кеша няма достатъчно пълен run")
     return None
 
 
@@ -178,6 +220,7 @@ def fetch_icon_dwd(now: dt.datetime = None, t_wind: dt.datetime = None) -> dict 
         now = dt.datetime.now(dt.timezone.utc)
 
     _deadline[0] = time.monotonic() + PHASE_BUDGET_S
+    _offline[0] = False
     found = _find_run(now)
     if found is None:
         logger.error("ICON DWD: няма пълен run в последните 12 ч")
